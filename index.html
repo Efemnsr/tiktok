@@ -5,7 +5,7 @@
 html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:13px system-ui,sans-serif}
 body{display:flex;align-items:center;justify-content:center}
 canvas{width:min(100vw,56.25vh);aspect-ratio:9/16}
-#p{position:fixed;left:8px;bottom:8px;width:230px;background:#1d2026ee;color:#fff;padding:10px;border-radius:8px;display:none}
+#p{position:fixed;left:8px;bottom:8px;width:230px;background:#1d2026ee;color:#fff;padding:10px;border-radius:8px;display:none;z-index:9999;box-shadow:0 6px 24px #0008}
 #p button{margin:3px 3px 0 0;padding:6px 8px}
 </style></head><body>
 <canvas id="c"></canvas>
@@ -48,15 +48,9 @@ function addGift(name,id,coins,eventId,love){
   seen.add(eventId);if(seen.size>5000)seen.delete(seen.values().next().value)}
  if(!Number.isFinite(coins)||coins<=0)coins=1;
  queue.push({username,id:id||username,coins,love,tier:tierOf(coins)});
- if(queue.length>100){
-  let i=0;
-  for(const t in TIERS){i=queue.findIndex(e=>e.tier===t);if(i>=0)break}
-  queue.splice(i,1);dropped++}
+ if(queue.length>100){let i=-1;for(const t in TIERS){i=queue.findIndex(e=>e.tier===t);if(i>=0)break}queue.splice(i>=0?i:0,1);dropped++}
  return{accepted:true,reason:'OK'}}
-window.triggerGift=(u,type,meta={})=>{
- const k=String(type||'').trim().toLocaleLowerCase('tr').replace(/[ışğüöç]/g,c=>({'ı':'i','ş':'s','ğ':'g','ü':'u','ö':'o','ç':'c'}[c]));
- const t={gul:'standard',sapka:'yildirim',kalp:'zirhli',tac:'kiyamet'}[k]||(TIERS[k]?k:'standard');
- return addGift(u,null,meta.coins>0?meta.coins:TIERS[t].min,meta.eventId,isLove(type))};
+window.triggerGift=(u,type,meta={})=>{const safeUser=clean(u)||'Test';const k=String(type||'').trim().toLocaleLowerCase('tr').replace(/[ışğüöç]/g,c=>({'ı':'i','ş':'s','ğ':'g','ü':'u','ö':'o','ç':'c'}[c]));const t={gul:'standard',sapka:'yildirim',kalp:'zirhli',tac:'kiyamet'}[k]||(TIERS[k]?k:'standard');const coins=Number(meta.coins)>0?Number(meta.coins):((Number(meta.diamondCount)||1)*(Number(meta.repeatCount)||1)||TIERS[t].min);return addGift(safeUser,meta.id||meta.uniqueId||null,coins,meta.eventId||meta.msgId||null,isLove(type)||Boolean(meta.love))};
 
 let fighters=[],parts=[],seq=0,radius=260,flash=0,shake=0,scale=1.5,nums=[];
 function burst(x,y,color,n){
@@ -69,7 +63,7 @@ function spawn(e){
   if(fighters.length>=25){
    if(e.follow&&!fighters.some(x=>x.dying||x.coins===0))return;
    const v=[...fighters].sort((a,b)=>b.dying-a.dying||TIERS[a.tier].rank-TIERS[b.tier].rank||a.coins-b.coins||a.ttl-b.ttl)[0];
-   fighters.splice(fighters.indexOf(v),1)}
+   const idx=fighters.indexOf(v);if(idx>=0)fighters.splice(idx,1)}}
   f={id:e.id,seq:seq++,coins:0,tier:e.tier,x:540,y:1010,cool:1,hit:0,hp:100,down:0,atk:0,foe:null,done:true,face:1,dying:false,fade:1};
   fighters.push(f)}
  f.name=e.username;f.coins+=e.coins;
@@ -95,8 +89,7 @@ function sound(kind){
   o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+dur)
  }catch(e){console.warn('Ses çalınamadı',e)}}
 addEventListener('pointerdown',()=>sound('join'));
-function damage(o,v,tier){
- if(o.down>0||o.dying)return;
+function damage(o,v,tier){if(!o||o.down>0||o.dying)return;
  const R=TIERS[o.tier].rank;v=Math.max(1,Math.round(v/([1,1.3,1.7,2.5,5,9,15][R])));
  o.hp=Math.max(0,o.hp-v);o.hit=.25;sound(TIERS[tier].rank>=4?'fire':'hit');
  if(!o.hp){o.down=o.lives?3:1.2;o.atk=0}
@@ -116,7 +109,7 @@ function update(dt){
  if(loveText&&(loveText.life-=dt)<=0)loveText=null;
  fighters.forEach(f=>{if(f.love>0)f.love-=dt;if(f.follow>0)f.follow-=dt});
  rings=rings.filter(r=>(r.t+=dt*1.5)<1);
- shots=shots.filter(q=>{q.t+=dt*2.2;if(q.t<1)return true;damage(q.o,q.dmg,q.tier);return false});
+ shots=shots.filter(q=>{q.t+=dt*2.2;if(q.t<1)return true;if(q.o)damage(q.o,q.dmg,q.tier);return false});
  if(banner&&(banner.life-=dt)<=0)banner=null;
  fighters.sort((a,b)=>a.seq-b.seq);
  const n=fighters.length;
@@ -293,15 +286,18 @@ function connect(){
  ws.onclose=retry;
  ws.onmessage=m=>{
   try{
-   const {event,data:d}=JSON.parse(m.data);
-   if(event==='follow'&&d){addFollow(d.nickname||d.uniqueId,d.uniqueId);return}
-   if(event!=='gift'||!d||(d.giftType===1&&!d.repeatEnd))return;
-   addGift(d.nickname||d.uniqueId,d.uniqueId,(Number(d.diamondCount)||1)*(Number(d.repeatCount)||1),d.msgId,isLove(d.giftName))
+   const raw=JSON.parse(m.data);
+   const event=raw.event||raw.type;
+   const d=raw.data||raw;
+   if(event==='follow'&&d){const u=d.nickname||d.uniqueId||d.user||d.username||d.displayName||'Takipçi';addFollow(u,d.uniqueId||d.userId||u);return}
+   if(event!=='gift'||!d||(d.giftType===1&&d.repeatEnd===false))return;
+   const u=d.nickname||d.uniqueId||d.user||d.username||d.displayName||'İzleyici';
+   const coins=(Number(d.diamondCount??d.coins??1)||1)*(Number(d.repeatCount??1)||1);
+   addGift(u,d.uniqueId||d.userId||u,coins,d.msgId||d.eventId||null,isLove(d.giftName||d.name))
   }catch(e){console.warn('Bozuk mesaj',e)}}}
 connect();
 
-const panel=document.getElementById('p');
-if(Q.get('debug')==='1')panel.style.display='block';
+const panel=document.getElementById('p');const setDebug=v=>{panel.style.display=v?'block':'none'};window.toggleDebugPanel=()=>setDebug(panel.style.display!=='block');if(Q.get('debug')==='1'||Q.get('panel')==='1')setDebug(true);addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='d'){e.preventDefault();window.toggleDebugPanel()}});
 setInterval(()=>st.textContent=`${status}. Sahnede ${fighters.length}, sırada ${queue.length}, düşen ${dropped}`,300);
 const rnd=()=>['Ayşe','Mehmet','Zeynep','Can','Elif','Burak'][Math.random()*6|0]+(Math.random()*90+10|0);
 panel.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>addGift(rnd(),null,+b.dataset.c));
